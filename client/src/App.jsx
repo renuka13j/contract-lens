@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import api from './api';
 import './App.css';
 
-const LABELS = {
+const DETAIL_LABELS = {
   parties: 'Parties',
   effective_date: 'Effective date',
   end_date: 'End date',
@@ -11,38 +11,73 @@ const LABELS = {
   governing_law: 'Governing law',
 };
 
+const DEFAULT_RULES = [
+  'Payment terms must allow at least 30 days to pay invoices',
+  'Either party must be able to terminate with written notice',
+  'The service provider liability must be capped',
+  'The contract must include a confidentiality clause',
+  'The contract must state its governing law',
+];
+
+const STATUS = {
+  pass: { label: 'Pass', icon: '✓' },
+  risky: { label: 'Risky', icon: '!' },
+  missing: { label: 'Missing', icon: '?' },
+  review: { label: 'Needs review', icon: '⚠' },
+};
+
 // PDFs contain odd line breaks, so collapse them for display
 const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
 
-function getError(err) {
-  return err.response?.data?.error || 'Something went wrong. Is the server running?';
-}
+const getError = (err) =>
+  err.response?.data?.error || 'Something went wrong. Is the server running?';
 
 function VerifiedBadge({ verified }) {
   return verified ? (
     <span className="badge ok">✓ Quote verified in contract</span>
   ) : (
-    <span className="badge warn">⚠ Quote not found in contract, check manually</span>
+    <span className="badge warn">⚠ Quote not found, check manually</span>
+  );
+}
+
+function Skeletons({ count }) {
+  return (
+    <div className="grid">
+      {Array.from({ length: count }).map((_, i) => (
+        <div className="detail skeleton" key={i} />
+      ))}
+    </div>
   );
 }
 
 export default function App() {
-  const [contract, setContract] = useState(null);   // result of upload
-  const [details, setDetails] = useState(null);     // key details
-  const [chat, setChat] = useState([]);             // list of Q&A
+  const [contract, setContract] = useState(null);
+  const [tab, setTab] = useState('details');
+  const [details, setDetails] = useState(null);
+  const [chat, setChat] = useState([]);
   const [question, setQuestion] = useState('');
+  const [rules, setRules] = useState(DEFAULT_RULES);
+  const [risk, setRisk] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [loadingRisk, setLoadingRisk] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
+  const fileRef = useRef(null);
 
-  async function handleUpload(e) {
-    const file = e.target.files[0];
+  async function uploadFile(file) {
     if (!file) return;
+    if (file.type !== 'application/pdf') {
+      setError('Please choose a PDF file.');
+      return;
+    }
     setError('');
+    setContract(null);
     setDetails(null);
     setChat([]);
-    setContract(null);
+    setRisk(null);
+    setTab('details');
     setUploading(true);
     try {
       const form = new FormData();
@@ -54,6 +89,12 @@ export default function App() {
     } finally {
       setUploading(false);
     }
+  }
+
+  function onDrop(e) {
+    e.preventDefault();
+    setDragging(false);
+    uploadFile(e.dataTransfer.files[0]);
   }
 
   async function handleDetails() {
@@ -88,91 +129,278 @@ export default function App() {
     }
   }
 
+  async function handleRisk() {
+    const active = rules.map((r) => r.trim()).filter(Boolean);
+    if (active.length === 0) {
+      setError('Add at least one rule.');
+      return;
+    }
+    setError('');
+    setLoadingRisk(true);
+    try {
+      const res = await api.post(`/contracts/${contract.contractId}/risk`, {
+        rules: active,
+      });
+      setRisk(res.data);
+    } catch (err) {
+      setError(getError(err));
+    } finally {
+      setLoadingRisk(false);
+    }
+  }
+
+  const updateRule = (i, value) =>
+    setRules((prev) => prev.map((r, idx) => (idx === i ? value : r)));
+  const removeRule = (i) => setRules((prev) => prev.filter((_, idx) => idx !== i));
+  const addRule = () => setRules((prev) => [...prev, '']);
+
+  const attention = risk
+    ? risk.summary.risky + risk.summary.missing + risk.summary.review
+    : 0;
+
   return (
-    <div className="page">
-      <h1>ContractLens</h1>
-      <p className="subtitle">
-        Upload a contract, get key details, and ask questions. Every answer
-        shows its source quote, and says "Not found" instead of guessing.
-      </p>
-      <p className="note">
-        Demo only: please upload public sample contracts, not confidential ones.
-      </p>
-
-      {error && <div className="error">{error}</div>}
-
-      <section className="card">
-        <h2>1. Upload a contract (PDF)</h2>
-        <input type="file" accept="application/pdf" onChange={handleUpload} />
-        {uploading && <p>Reading the PDF…</p>}
-        {contract && (
-          <p className="ok-text">
-            ✓ {contract.filename} · {contract.pages} pages ·{' '}
-            {contract.characters.toLocaleString()} characters
+    <>
+      <header className="hero no-print">
+        <div className="hero-inner">
+          <div className="logo">◈ ContractLens</div>
+          <h1>Understand any contract in minutes</h1>
+          <p>
+            AI that reads your contract, answers from the text only, and shows
+            the exact quote behind every answer.
           </p>
-        )}
-      </section>
+          <div className="chips">
+            <span className="chip">Grounded answers</span>
+            <span className="chip">Verified quotes</span>
+            <span className="chip">Says “not found” instead of guessing</span>
+          </div>
+        </div>
+      </header>
 
-      {contract && (
-        <>
-          <section className="card">
-            <h2>2. Key details</h2>
-            <button onClick={handleDetails} disabled={loadingDetails}>
-              {loadingDetails ? 'Analysing…' : 'Extract key details'}
+      <main className="container">
+        {error && (
+          <div className="error no-print">
+            {error}
+            <button className="link" onClick={() => setError('')}>
+              Dismiss
             </button>
+          </div>
+        )}
 
-            {details && (
-              <div className="grid">
-                {Object.entries(LABELS).map(([key, label]) => {
-                  const field = details[key];
-                  return (
-                    <div className="detail" key={key}>
-                      <h3>{label}</h3>
-                      <p className="value">{field?.value || 'Not found'}</p>
-                      {field?.quote && (
+        <div
+          className={`dropzone no-print ${dragging ? 'drag' : ''}`}
+          onClick={() => fileRef.current.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+        >
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/pdf"
+            hidden
+            onChange={(e) => {
+              uploadFile(e.target.files[0]);
+              e.target.value = '';
+            }}
+          />
+          <div className="dz-icon">📄</div>
+          <strong>{uploading ? 'Reading the PDF…' : 'Drop a contract PDF here, or click to browse'}</strong>
+          <span>Demo only: use public sample contracts, not confidential ones.</span>
+        </div>
+
+        {contract && (
+          <>
+            <div className="file-bar">
+              <div>
+                <strong>{contract.filename}</strong>
+                <span>
+                  {contract.pages} pages · {contract.characters.toLocaleString()} characters
+                </span>
+              </div>
+              <button className="ghost no-print" onClick={() => window.print()}>
+                Print / save as PDF
+              </button>
+            </div>
+
+            <nav className="tabs no-print">
+              {[
+                ['details', 'Key details'],
+                ['ask', 'Ask a question'],
+                ['risk', 'Risk check'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  className={`tab ${tab === id ? 'active' : ''}`}
+                  onClick={() => setTab(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+
+            {tab === 'details' && (
+              <section className="card">
+                <div className="card-head">
+                  <div>
+                    <h2>Key details</h2>
+                    <p className="muted">Parties, dates and terms, each with its source quote.</p>
+                  </div>
+                  <button onClick={handleDetails} disabled={loadingDetails} className="no-print">
+                    {loadingDetails ? 'Analysing…' : details ? 'Run again' : 'Extract key details'}
+                  </button>
+                </div>
+
+                {loadingDetails && <Skeletons count={6} />}
+
+                {details && !loadingDetails && (
+                  <div className="grid">
+                    {Object.entries(DETAIL_LABELS).map(([key, label]) => {
+                      const field = details[key];
+                      return (
+                        <div className="detail" key={key}>
+                          <h3>{label}</h3>
+                          <p className="value">{field?.value || 'Not found'}</p>
+                          {field?.quote && (
+                            <>
+                              <p className="quote">“{clean(field.quote)}”</p>
+                              <VerifiedBadge verified={field.verified} />
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {tab === 'ask' && (
+              <section className="card">
+                <h2>Ask a question</h2>
+                <p className="muted">Answers come only from this contract.</p>
+
+                {chat.length === 0 && (
+                  <p className="empty">
+                    Try: “How many days to pay invoices?” or “Who is the CEO?”
+                  </p>
+                )}
+
+                {chat.map((item, i) => (
+                  <div className="qa" key={i}>
+                    <div className="bubble q">{item.question}</div>
+                    <div className="bubble a">
+                      <p>{item.result.answer}</p>
+                      {item.result.found && item.result.quote && (
                         <>
-                          <p className="quote">“{clean(field.quote)}”</p>
-                          <VerifiedBadge verified={field.verified} />
+                          <p className="quote">“{clean(item.result.quote)}”</p>
+                          <VerifiedBadge verified={item.result.verified} />
                         </>
                       )}
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                ))}
+
+                <form onSubmit={handleAsk} className="ask no-print">
+                  <input
+                    type="text"
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    placeholder="Ask about payment, termination, liability…"
+                    maxLength={500}
+                  />
+                  <button type="submit" disabled={asking || !question.trim()}>
+                    {asking ? 'Thinking…' : 'Ask'}
+                  </button>
+                </form>
+              </section>
             )}
-          </section>
 
-          <section className="card">
-            <h2>3. Ask a question</h2>
+            {tab === 'risk' && (
+              <section className="card">
+                <div className="card-head">
+                  <div>
+                    <h2>Risk check</h2>
+                    <p className="muted">
+                      Check this contract against your company rules (a “playbook”). Edit, add or remove rules.
+                    </p>
+                  </div>
+                  <button onClick={handleRisk} disabled={loadingRisk} className="no-print">
+                    {loadingRisk ? 'Checking…' : 'Run risk check'}
+                  </button>
+                </div>
 
-            {chat.map((item, i) => (
-              <div className="qa" key={i}>
-                <p className="q">You: {item.question}</p>
-                <p className="a">{item.result.answer}</p>
-                {item.result.found && item.result.quote && (
+                <div className="rules no-print">
+                  {rules.map((rule, i) => (
+                    <div className="rule-row" key={i}>
+                      <input
+                        value={rule}
+                        maxLength={200}
+                        onChange={(e) => updateRule(i, e.target.value)}
+                        placeholder="Write a rule, e.g. Payment must be within 30 days"
+                      />
+                      <button className="ghost small" onClick={() => removeRule(i)} aria-label="Remove rule">
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  {rules.length < 10 && (
+                    <button className="link" onClick={addRule}>
+                      + Add rule
+                    </button>
+                  )}
+                </div>
+
+                {loadingRisk && <Skeletons count={3} />}
+
+                {risk && !loadingRisk && (
                   <>
-                    <p className="quote">“{clean(item.result.quote)}”</p>
-                    <VerifiedBadge verified={item.result.verified} />
+                    <div className={`risk-banner ${attention ? 'bad' : 'good'}`}>
+                      <strong>
+                        {attention
+                          ? `${attention} of ${risk.results.length} rules need attention`
+                          : 'All rules satisfied'}
+                      </strong>
+                      <span>
+                        {risk.summary.pass} pass · {risk.summary.risky} risky · {risk.summary.missing} missing · {risk.summary.review} to review
+                      </span>
+                    </div>
+
+                    {risk.results.map((r, i) => (
+                      <div className={`risk-card ${r.status}`} key={i}>
+                        <div className="risk-top">
+                          <span className={`pill ${r.status}`}>
+                            {STATUS[r.status].icon} {STATUS[r.status].label}
+                          </span>
+                          <strong>{r.rule}</strong>
+                        </div>
+                        {r.explanation && <p>{r.explanation}</p>}
+                        {r.quote && (
+                          <>
+                            <p className="quote">“{clean(r.quote)}”</p>
+                            <VerifiedBadge verified={r.verified} />
+                          </>
+                        )}
+                        {r.suggestion && (
+                          <p className="suggestion">
+                            <strong>Suggested fix:</strong> {r.suggestion}
+                          </p>
+                        )}
+                      </div>
+                    ))}
                   </>
                 )}
-              </div>
-            ))}
+              </section>
+            )}
+          </>
+        )}
 
-            <form onSubmit={handleAsk} className="ask">
-              <input
-                type="text"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                placeholder="e.g. How many days to pay invoices?"
-                maxLength={500}
-              />
-              <button type="submit" disabled={asking || !question.trim()}>
-                {asking ? 'Thinking…' : 'Ask'}
-              </button>
-            </form>
-          </section>
-        </>
-      )}
-    </div>
+        <footer className="foot no-print">
+          Built with React, Node, MongoDB and Gemini. AI can make mistakes, so verify important terms.
+        </footer>
+      </main>
+    </>
   );
 }

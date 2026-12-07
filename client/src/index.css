@@ -1,6 +1,15 @@
+:root {
+  --ink: #141a2e;
+  --muted: #5b6477;
+  --line: #e3e7f2;
+  --bg: #f3f5fb;
+  --brand: #4f46e5;
+  --brand-dark: #3730a3;
+}
+* { box-sizing: border-box; }
 body {
   margin: 0;
-  font-family: 'Segoe UI', system-ui, sans-serif;
-  background: #f4f6fb;
-  color: #1c2333;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
 }
