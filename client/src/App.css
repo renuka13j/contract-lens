@@ -101,3 +101,11 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
   .container { margin: 0; }
   .card { box-shadow: none; }
 }
+
+.select { padding: 10px 12px; border: 1px solid #cfd5e8; border-radius: 10px; font-size: 14px; background: #fff; margin-bottom: 10px; font-family: inherit; }
+.score-card { display: flex; align-items: center; gap: 18px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fcfcff; margin-bottom: 14px; }
+.ring { width: 84px; height: 84px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--ringcolor, #4f46e5) calc(var(--pct, 0) * 1%), #e8ebf7 0); }
+.ring span { width: 62px; height: 62px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-weight: 800; font-size: 22px; }
+.score-text { display: flex; flex-direction: column; gap: 8px; }
+.score-text small { color: var(--muted); }
+.stat-row { display: flex; gap: 6px; flex-wrap: wrap; }

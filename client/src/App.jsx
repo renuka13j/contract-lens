@@ -1,5 +1,4 @@
-import { useState, useRef } from 'react';
-import api from './api';
+import { useState, useRef, useEffect } from 'react'; import api from './api';
 import './App.css';
 
 const DETAIL_LABELS = {
@@ -18,6 +17,24 @@ const DEFAULT_RULES = [
   'The contract must include a confidentiality clause',
   'The contract must state its governing law',
 ];
+
+const PLAYBOOKS = {
+  'Service agreement': DEFAULT_RULES,
+  NDA: [
+    'Confidential information must be clearly defined',
+    'Confidentiality obligations must last at least 2 years',
+    'Both parties must be bound by confidentiality',
+    'The contract must state its governing law',
+    'Information must be returned or destroyed on request',
+  ],
+  Employment: [
+    'The notice period for resignation must be stated',
+    'Termination conditions must be clearly stated',
+    'Any non-compete restriction must be limited in time',
+    'The contract must include a confidentiality clause',
+    'The contract must state its governing law',
+  ],
+};
 
 const STATUS = {
   pass: { label: 'Pass', icon: '✓' },
@@ -66,6 +83,11 @@ export default function App() {
   const [error, setError] = useState('');
   const fileRef = useRef(null);
 
+  // wake the free-tier server as soon as the page opens
+  useEffect(() => {
+    api.get('/health').catch(() => { });
+  }, []);
+
   async function uploadFile(file) {
     if (!file) return;
     if (file.type !== 'application/pdf') {
@@ -88,6 +110,20 @@ export default function App() {
       setError(getError(err));
     } finally {
       setUploading(false);
+    }
+  }
+
+
+  async function loadSample() {
+    try {
+      const res = await fetch('/sample-service-agreement.pdf');
+      if (!res.ok) throw new Error('missing');
+      const blob = await res.blob();
+      uploadFile(
+        new File([blob], 'sample-service-agreement.pdf', { type: 'application/pdf' })
+      );
+    } catch {
+      setError('Could not load the sample contract.');
     }
   }
 
@@ -158,6 +194,11 @@ export default function App() {
     ? risk.summary.risky + risk.summary.missing + risk.summary.review
     : 0;
 
+  const score = risk
+    ? Math.round(((risk.summary.pass + risk.summary.review * 0.5) / risk.results.length) * 100)
+    : 0;
+  const ringColor = score >= 80 ? '#22c55e' : score >= 50 ? '#f59e0b' : '#ef4444';
+
   return (
     <>
       <header className="hero no-print">
@@ -209,6 +250,15 @@ export default function App() {
           <div className="dz-icon">📄</div>
           <strong>{uploading ? 'Reading the PDF…' : 'Drop a contract PDF here, or click to browse'}</strong>
           <span>Demo only: use public sample contracts, not confidential ones.</span>
+          <button
+            className="ghost small"
+            onClick={(e) => {
+              e.stopPropagation(); // don't also open the file picker
+              loadSample();
+            }}
+          >
+            Try a sample contract
+          </button>
         </div>
 
         {contract && (
@@ -332,6 +382,19 @@ export default function App() {
                   </button>
                 </div>
 
+                <select
+                  className="select no-print"
+                  defaultValue="Service agreement"
+                  onChange={(e) => {
+                    setRules(PLAYBOOKS[e.target.value]);
+                    setRisk(null);
+                  }}
+                >
+                  {Object.keys(PLAYBOOKS).map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+
                 <div className="rules no-print">
                   {rules.map((rule, i) => (
                     <div className="rule-row" key={i}>
@@ -357,17 +420,25 @@ export default function App() {
 
                 {risk && !loadingRisk && (
                   <>
-                    <div className={`risk-banner ${attention ? 'bad' : 'good'}`}>
-                      <strong>
-                        {attention
-                          ? `${attention} of ${risk.results.length} rules need attention`
-                          : 'All rules satisfied'}
-                      </strong>
-                      <span>
-                        {risk.summary.pass} pass · {risk.summary.risky} risky · {risk.summary.missing} missing · {risk.summary.review} to review
-                      </span>
+                    <div className="score-card">
+                      <div className="ring" style={{ '--pct': score, '--ringcolor': ringColor }}>
+                        <span>{score}</span>
+                      </div>
+                      <div className="score-text">
+                        <strong>
+                          {attention
+                            ? `${attention} of ${risk.results.length} rules need attention`
+                            : 'All rules satisfied'}
+                        </strong>
+                        <div className="stat-row">
+                          <span className="pill pass">{risk.summary.pass} pass</span>
+                          <span className="pill risky">{risk.summary.risky} risky</span>
+                          <span className="pill missing">{risk.summary.missing} missing</span>
+                          <span className="pill review">{risk.summary.review} to review</span>
+                        </div>
+                        <small>Playbook match score: a pass is 1 point, needs review is half a point.</small>
+                      </div>
                     </div>
-
                     {risk.results.map((r, i) => (
                       <div className={`risk-card ${r.status}`} key={i}>
                         <div className="risk-top">
@@ -383,6 +454,7 @@ export default function App() {
                             <VerifiedBadge verified={r.verified} />
                           </>
                         )}
+                        {r.note && <p className="suggestion">{r.note}</p>}
                         {r.suggestion && (
                           <p className="suggestion">
                             <strong>Suggested fix:</strong> {r.suggestion}
